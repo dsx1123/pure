@@ -205,6 +205,15 @@ prompt_pure_preprompt_render() {
 		prompt_pure_precustom
 	fi
 
+	# psvar[24]: pyenv Python version, when explicitly pinned.
+	psvar[24]=
+	if [[ -n $prompt_pure_pyenv_version ]]; then
+		local pyenv_symbol
+		zstyle -s ":prompt:pure:environment:pyenv" symbol pyenv_symbol || pyenv_symbol='py'
+		# The space is conditional so an empty symbol renders the bare version.
+		psvar[24]="${pyenv_symbol:+${pyenv_symbol} }${prompt_pure_pyenv_version}"
+	fi
+
 	# Build a fingerprint from all dynamic prompt components to detect changes
 	# without expanding PROMPT (which forks a subshell when dimmed path is on).
 	local -a prompt_fingerprint_parts=(
@@ -220,6 +229,7 @@ prompt_pure_preprompt_render() {
 		"${psvar[21]}"
 		"${psvar[22]}"
 		"${psvar[23]}"
+		"${psvar[24]}"
 		"${prompt_pure_state[prompt]}"
 		"${prompt_pure_git_branch_color}"
 		"${PWD}"
@@ -504,6 +514,96 @@ prompt_pure_check_node_version() {
 	print -r -- "$version"
 }
 
+# Resolve the pyenv Python version explicitly pinned for the current directory.
+#
+# Only explicit pins are reported: $PYENV_VERSION (set by `pyenv shell`), or the
+# nearest `.python-version` walking up from $PWD. The pyenv global version
+# ($PYENV_ROOT/version) is deliberately ignored, it applies everywhere and is
+# therefore not informative.
+#
+# Sets $REPLY instead of printing, because command substitution would fork and
+# this check must stay fork-free. Never runs `pyenv`, which costs ~15ms and
+# 8-12 forks per invocation since it re-execs several helper scripts.
+prompt_pure_check_pyenv_version() {
+	setopt localoptions noshwordsplit
+	typeset -g REPLY=
+
+	local version=
+	if [[ -n ${PYENV_VERSION-} ]]; then
+		# `pyenv shell 3.12.8 3.10.16` joins versions with ":", keep the primary.
+		version=${${PYENV_VERSION//[$'\t\r\n']}%%:*}
+	else
+		# Walk up to find `.python-version` (same shape as the package.json walk
+		# in prompt_pure_check_node_version). Unlike that walk, the filesystem
+		# root is included, because pyenv checks `/.python-version` too. The
+		# fixpoint termination also handles a `//` root, which `:h` cannot shrink.
+		local dir=$PWD parent= version_file=
+		while true; do
+			if [[ -f ${dir%/}/.python-version ]]; then
+				version_file=${dir%/}/.python-version
+				break
+			fi
+			parent=${dir:h}
+			[[ $parent == $dir ]] && break
+			dir=$parent
+		done
+
+		# Parse like pyenv's `libexec/pyenv-version-file-read`: skip blank lines
+		# and comments, take the first token of the first valid line. The search
+		# stops at the nearest file even when that file yields no version, it
+		# never falls through to a farther ancestor.
+		if [[ -n $version_file && -r $version_file ]]; then
+			local line
+			local -a fields
+			while IFS= read -r line || [[ -n $line ]]; do
+				# Treat CR as a separator so CRLF files parse correctly.
+				fields=(${=${line//$'\r'/ }})
+				(( $#fields )) || continue            # Blank/whitespace-only.
+				[[ $fields[1] == '#'* ]] && continue  # Comment.
+				# A one-line "a:b" pin is the same pin as a two-line "a\nb" file,
+				# which already yields only "a" here. Keep them consistent.
+				version=${fields[1]%%:*}
+				break
+			done < $version_file
+		fi
+	fi
+
+	# `system` is an explicit opt-out of pyenv, not a pin worth showing. Same
+	# reasoning as hiding the always-active `base` Conda environment.
+	[[ $version == system ]] && version=
+
+	# A pyenv virtualenv is a directory under $PYENV_ROOT/versions holding a
+	# `pyvenv.cfg`, whose `version` field records the Python it was built from.
+	# Append it as `name|python` so the prompt shows both what is pinned and
+	# which interpreter that actually is. Plain pyenv installs have no
+	# `pyvenv.cfg`, so nothing redundant is appended for them. The file is read
+	# rather than the symlink resolved, because a virtualenv built from a
+	# non-pyenv interpreter is a real directory, not a link into `<python>/envs`.
+	if [[ -n $version && $version != *..* ]]; then
+		local config=${PYENV_ROOT:-$HOME/.pyenv}/versions/$version/pyvenv.cfg
+		if [[ -r $config ]]; then
+			# Not named `line`, redeclaring an existing local with no value
+			# makes zsh print it.
+			local config_line
+			local -a key_fields value_fields
+			while IFS= read -r config_line || [[ -n $config_line ]]; do
+				config_line=${config_line//$'\r'/ }
+				[[ $config_line == *=* ]] || continue
+				# Word splitting trims the whitespace around "key = value".
+				key_fields=(${=${config_line%%=*}})
+				value_fields=(${=${config_line#*=}})
+				# Match the `version` key exactly, never `version_info`.
+				if (( $#key_fields == 1 && $#value_fields )) && [[ $key_fields[1] == version ]]; then
+					[[ $value_fields[1] != $version ]] && version="${version}|${value_fields[1]}"
+					break
+				fi
+			done < $config
+		fi
+	fi
+
+	typeset -g REPLY=$version
+}
+
 # Try to lower the priority of the worker so that disk heavy operations
 # like `git status` has less impact on the system responsivity.
 prompt_pure_async_renice() {
@@ -558,6 +658,29 @@ prompt_pure_async_tasks() {
 	else
 		unset prompt_pure_node_version
 		unset prompt_pure_node_cache_key
+	fi
+
+	# Check if pyenv version display is enabled (independent of Git).
+	if zstyle -t ":prompt:pure:environment:pyenv" show; then
+		# Cache key uses "|" separators so the value is never a valid directory
+		# path, preventing zsh from treating it as a named directory for %~.
+		# $PATH is irrelevant, nothing is ever executed. $PYENV_ROOT matters
+		# because the virtualenv's `pyvenv.cfg` is looked up beneath it. Editing
+		# `.python-version` in place is not picked up until $PWD or
+		# $PYENV_VERSION changes, the same staleness node_version accepts for
+		# package.json, keying on contents would require the directory walk
+		# this cache exists to skip.
+		local pyenv_cache_key="$PWD|${PYENV_VERSION-}|${PYENV_ROOT:-$HOME/.pyenv}"
+		if [[ ${prompt_pure_pyenv_cache_key-} != "$pyenv_cache_key" ]]; then
+			# No command substitution here, the check must not fork.
+			local REPLY
+			prompt_pure_check_pyenv_version
+			typeset -g prompt_pure_pyenv_version=$REPLY
+			typeset -g prompt_pure_pyenv_cache_key=$pyenv_cache_key
+		fi
+	else
+		unset prompt_pure_pyenv_version
+		unset prompt_pure_pyenv_cache_key
 	fi
 
 	# Check if git integration is enabled (default: yes).
@@ -1046,6 +1169,8 @@ prompt_pure_preview() {
 	local -A c=("${(@kv)prompt_pure_colors}")
 	local node_symbol
 	zstyle -s ":prompt:pure:environment:node_version" symbol node_symbol || node_symbol='⬢'
+	local pyenv_symbol
+	zstyle -s ":prompt:pure:environment:pyenv" symbol pyenv_symbol || pyenv_symbol='py'
 
 	local path_sample="%F{$c[path]}~/dev/pure%f"
 	if zstyle -t ':prompt:pure:path:separator' dim; then
@@ -1058,7 +1183,7 @@ prompt_pure_preview() {
 	fi
 
 	# Sample preprompt with all components visible.
-	print -P "%F{$c[custom:prefix]}prefix%f %F{$c[suspended_jobs]}${PURE_SUSPENDED_JOBS_SYMBOL-✦}%f %F{$c[user]}zaphod%f${host_sample} ${path_sample} %F{$c[git:branch]}main%f%F{$c[git:dirty]}*%f %F{$c[git:action]}rebase-i%f %F{$c[git:arrow]}${PURE_GIT_DOWN_ARROW:-⇣}${PURE_GIT_UP_ARROW:-⇡}%f %F{$c[git:stash]}${PURE_GIT_STASH_SYMBOL-≡}%f %F{$c[node_version]}${node_symbol}22%f %F{$c[execution_time]}42s%f %F{$c[custom:suffix]}suffix%f"
+	print -P "%F{$c[custom:prefix]}prefix%f %F{$c[suspended_jobs]}${PURE_SUSPENDED_JOBS_SYMBOL-✦}%f %F{$c[user]}zaphod%f${host_sample} ${path_sample} %F{$c[git:branch]}main%f%F{$c[git:dirty]}*%f %F{$c[git:action]}rebase-i%f %F{$c[git:arrow]}${PURE_GIT_DOWN_ARROW:-⇣}${PURE_GIT_UP_ARROW:-⇡}%f %F{$c[git:stash]}${PURE_GIT_STASH_SYMBOL-≡}%f %F{$c[node_version]}${node_symbol}22%f %F{$c[pyenv]}${pyenv_symbol:+${pyenv_symbol} }aicc|3.12.8%f %F{$c[execution_time]}42s%f %F{$c[custom:suffix]}suffix%f"
 	print -P "%F{$c[virtualenv]}venv%f %F{$c[prompt:success]}${PURE_PROMPT_SYMBOL:-❯}%f"
 	print
 	print -P "%F{$c[prompt:error]}${PURE_PROMPT_SYMBOL:-❯}%f  prompt after error"
@@ -1116,6 +1241,7 @@ prompt_pure_setup() {
 		prompt:error         red
 		prompt:success       magenta
 		prompt:continuation  242
+		pyenv                242
 		suspended_jobs       red
 		user                 242
 		user:root            default
@@ -1141,7 +1267,7 @@ prompt_pure_setup() {
 	typeset -g prompt_pure_git_branch_color=$prompt_pure_colors[git:branch]
 
 	# Construct PROMPT once, both preprompt and prompt line. Kept
-	# dynamic via variables and psvar[12-21], updated each render
+	# dynamic via variables and psvar[12-24], updated each render
 	# in prompt_pure_preprompt_render. Numbering starts at 12 for
 	# legacy reasons (Pure originally used psvar[12] for virtualenv)
 	# and to avoid collisions with low psvar indices which users
@@ -1159,9 +1285,10 @@ prompt_pure_setup() {
 	#   psvar[21] = Node.js version (e.g. ⬢22)
 	#   psvar[22] = custom prefix (set by prompt_pure_precustom)
 	#   psvar[23] = custom suffix (set by prompt_pure_precustom)
+	#   psvar[24] = pyenv version, `name|python` for a virtualenv (e.g. py 3.12.8)
 	#
 	# Example output:
-	#   prefix ✦ user@host ~/Code/pure main* rebase ⇣⇡ ≡ ⬢22 3s suffix
+	#   prefix ✦ user@host ~/Code/pure main* rebase ⇣⇡ ≡ ⬢22 py 3.12.8 3s suffix
 	#   myenv ❯
 	#
 	# Preprompt line: each %(NV..) section only renders when its psvar is non-empty.
@@ -1179,6 +1306,7 @@ prompt_pure_setup() {
 	PROMPT+='%(17V. %F{$prompt_pure_colors[git:arrow]}%17v%f.)'
 	PROMPT+='%(18V. %F{$prompt_pure_colors[git:stash]}%18v%f.)'
 	PROMPT+='%(21V. %F{$prompt_pure_colors[node_version]}%21v%f.)'
+	PROMPT+='%(24V. %F{$prompt_pure_colors[pyenv]}%24v%f.)'
 	PROMPT+='%(19V. %F{$prompt_pure_colors[execution_time]}%19v%f.)'
 	PROMPT+='%(23V. %F{$prompt_pure_colors[custom:suffix]}%23v%f.)'
 

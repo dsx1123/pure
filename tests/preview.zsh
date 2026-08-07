@@ -20,6 +20,7 @@ main() {
 		prompt:error         red
 		prompt:success       magenta
 		prompt:continuation  242
+		pyenv                242
 		suspended_jobs       red
 		user                 242
 		user:root            default
@@ -31,7 +32,7 @@ main() {
 	local output
 	output=$(prompt_pure_preview 2>&1)
 
-	for component in prefix suffix zaphod heartofgold "~/dev/pure" "main" "rebase-i" "42s" "venv" "prompt after error" "continuation prompt" "root" "branch color when data is cached"; do
+	for component in prefix suffix zaphod heartofgold "~/dev/pure" "main" "rebase-i" "py aicc|3.12.8" "42s" "venv" "prompt after error" "continuation prompt" "root" "branch color when data is cached"; do
 		if [[ $output != *"$component"* ]]; then
 			print -u2 "Missing component in preview output: $component"
 			return 1
@@ -51,6 +52,14 @@ main() {
 
 	if [[ $output != *'⬡22'* ]]; then
 		print -u2 "Preview did not apply zstyle Node.js symbol."
+		return 1
+	fi
+
+	zstyle ':prompt:pure:environment:pyenv' symbol '🐍'
+	output=$(prompt_pure_preview 2>&1)
+
+	if [[ $output != *'🐍 aicc|3.12.8'* ]]; then
+		print -u2 "Preview did not apply zstyle pyenv symbol."
 		return 1
 	fi
 

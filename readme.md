@@ -109,6 +109,18 @@ You can change the symbol shown before the Node.js version (default `⬢`) with:
 
 `zstyle :prompt:pure:environment:node_version symbol ⬡`
 
+pyenv version display shows the Python version `pyenv` has pinned for the current directory, taken from `$PYENV_VERSION` (set by `pyenv shell`) or the nearest `.python-version` file found walking up from the current directory. The pyenv *global* version is never shown, since it applies everywhere and is not informative. Resolution is done entirely in ZSH and never runs `pyenv`, so it costs no subprocesses. It is not enabled by default. You can enable it with:
+
+`zstyle :prompt:pure:environment:pyenv show yes`
+
+When the pinned name is a virtualenv rather than a plain Python version, the interpreter it was built from is appended after a `|`, so `py aicc|3.12.8` means the `aicc` virtualenv running Python 3.12.8. The interpreter is read from the virtualenv's `pyvenv.cfg`, which also works for environments built from a Python that pyenv did not install itself. Plain pyenv installs have nothing to append and are shown on their own, as `py 3.12.8`.
+
+You can change the symbol shown before the version (default `py`) with:
+
+`zstyle :prompt:pure:environment:pyenv symbol 🐍`
+
+Pure's built-in symbols are all single-width so that the prompt width is calculated correctly everywhere. Emoji such as `🐍` are double-width, are drawn from the terminal's color font (so the `pyenv` color does not apply to them), and can misalign the cursor on terminals that disagree about their width, which is why they are opt-in rather than the default.
+
 `nix-shell` integration adds the shell name to the prompt when used from within a nix shell. It is enabled by default, you can disable it with:
 
 `zstyle :prompt:pure:environment:nix-shell show no`
@@ -192,6 +204,7 @@ Colors can be changed by using [`zstyle`](http://zsh.sourceforge.net/Doc/Release
 - `prompt:error` (red) - The `PURE_PROMPT_SYMBOL` when the previous command has *failed*.
 - `prompt:success` (magenta) - The `PURE_PROMPT_SYMBOL` when the previous command has *succeeded*.
 - `prompt:continuation` (242) - The color for showing the state of the parser in the continuation prompt (PS2). It's the pink part in [this screenshot](https://user-images.githubusercontent.com/147409/70068574-ebc74800-15f8-11ea-84c0-8b94a4b57ff4.png), it appears in the same spot as `virtualenv`. You could for example matching both colors so that Pure has a uniform look.
+- `pyenv` (242) - The Python version pinned by `pyenv` for the current directory.
 - `suspended_jobs` (red) - The `PURE_SUSPENDED_JOBS_SYMBOL`.
 - `user` (242) - The username when on remote machine.
 - `user:root` (default) - The username when the user is root.
@@ -200,25 +213,26 @@ Colors can be changed by using [`zstyle`](http://zsh.sourceforge.net/Doc/Release
 The following diagram shows where each color is applied on the prompt:
 
 ```
-┌──────────────────────────────────────────────────────────────────────── custom:prefix
-│      ┌─────────────────────────────────────────────────────────────────── suspended_jobs
-│      │ ┌───────────────────────────────────────────────────────────────── user
-│      │ │      ┌────────────────────────────────────────────────────────── host
-│      │ │      │           ┌────────────────────────────────────────────── path
-│      │ │      │           │          ┌─────────────────────────────────── git:branch
-│      │ │      │           │          │   ┌────────────────────────────── git:dirty
-│      │ │      │           │          │   │ ┌──────────────────────────── git:action
-│      │ │      │           │          │   │ │        ┌─────────────────── git:arrow
-│      │ │      │           │          │   │ │        │ ┌───────────────── git:stash
-│      │ │      │           │          │   │ │        │ │ ┌─────────────── node_version
-│      │ │      │           │          │   │ │        │ │ │   ┌─────────── execution_time
-│      │ │      │           │          │   │ │        │ │ │   │   ┌────── custom:suffix
-│      │ │      │           │          │   │ │        │ │ │   │   │
-prefix ✦ zaphod@heartofgold ~/dev/pure main* rebase-i ⇡ ≡ ⬢22 42s suffix
+┌────────────────────────────────────────────────────────────────────────────────── custom:prefix
+│      ┌───────────────────────────────────────────────────────────────────────────── suspended_jobs
+│      │ ┌─────────────────────────────────────────────────────────────────────────── user
+│      │ │      ┌──────────────────────────────────────────────────────────────────── host
+│      │ │      │           ┌──────────────────────────────────────────────────────── path
+│      │ │      │           │          ┌───────────────────────────────────────────── git:branch
+│      │ │      │           │          │   ┌──────────────────────────────────────── git:dirty
+│      │ │      │           │          │   │ ┌────────────────────────────────────── git:action
+│      │ │      │           │          │   │ │        ┌───────────────────────────── git:arrow
+│      │ │      │           │          │   │ │        │ ┌─────────────────────────── git:stash
+│      │ │      │           │          │   │ │        │ │ ┌───────────────────────── node_version
+│      │ │      │           │          │   │ │        │ │ │   ┌───────────────────── pyenv
+│      │ │      │           │          │   │ │        │ │ │   │         ┌─────────── execution_time
+│      │ │      │           │          │   │ │        │ │ │   │         │   ┌────── custom:suffix
+│      │ │      │           │          │   │ │        │ │ │   │         │   │
+prefix ✦ zaphod@heartofgold ~/dev/pure main* rebase-i ⇡ ≡ ⬢22 py 3.12.8 42s suffix
 venv ❯
 │    │
-│    └───────────────────────────────────────────────────────────────────── prompt
-└────────────────────────────────────────────────────────────────────────── virtualenv (or prompt:continuation)
+│    └─────────────────────────────────────────────────────────────────────────────── prompt
+└──────────────────────────────────────────────────────────────────────────────────── virtualenv (or prompt:continuation)
 ```
 
 ### Preview
